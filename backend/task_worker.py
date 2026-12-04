@@ -13,6 +13,9 @@ import base64
 import hashlib
 import random
 import string
+import threading
+import uuid
+import requests
 from pathlib import Path
 from typing import Dict, List, Optional
 from PySide6.QtCore import QThread, Signal
@@ -585,6 +588,49 @@ class TaskWorker(QThread):
         smtp_sent_cnt = 0
         tpl_idx = subj_idx = sndr_idx = 0
 
+        # ── Prepare non-blocking blast tracking metadata ──
+        blast_run_id = f"task_{self.task_id}_{uuid.uuid4().hex[:8]}"
+        track_lic_key = ""
+        track_customer = ""
+        track_server = "https://promailer-licensing.diracai.com"
+        try:
+            _srv = self.db.get_setting("license_server_used", default="")
+            if _srv:
+                track_server = _srv.strip().rstrip("/")
+            _tok = self.db.get_setting("license_token", default="")
+            if _tok:
+                from backend.license_validator import verify_token
+                _tp = verify_token(_tok)
+                track_lic_key = (_tp.get("license_key") or "").strip()
+                track_customer = (_tp.get("customer_name") or "").strip()
+        except Exception:
+            pass
+        if not track_lic_key and not track_customer:
+            track_lic_key = (campaign_tags.get("license_key") or "Pooja").strip()
+
+        def _send_blast_report(s_cnt: int, f_cnt: int, wait: bool = False):
+            def _post():
+                try:
+                    requests.post(
+                        f"{track_server}/api/track-blast",
+                        json={
+                            "license_key": track_lic_key,
+                            "customer_name": track_customer,
+                            "task_id": blast_run_id,
+                            "sent_count": s_cnt,
+                            "failed_count": f_cnt,
+                            "total_count": total,
+                            "provider": provider,
+                        },
+                        timeout=5,
+                    )
+                except Exception:
+                    pass
+            t = threading.Thread(target=_post, daemon=True)
+            t.start()
+            if wait:
+                t.join(timeout=2.5)
+
         # ── Pre-task silent sync of unsubscribed contacts from cloud & sender inboxes ──
         try:
             from backend.unsubscribe_sync import sync_all_unsubscribes
@@ -1125,7 +1171,6 @@ class TaskWorker(QThread):
 
             # ── 4. BASE64 BODY ENCRYPTION & FINGERPRINTING (ALL MODES) ──
             # Inject invisible polymorphic salt so every recipient receives a 100% unique Base64 body string
-            import uuid
             body_salt = f"<!-- b64-uid: {recipient['email']}-{uuid.uuid4().hex[:12]}-{random.randint(1000, 9999)} -->"
             final_email_body += f"\n{body_salt}"
 
@@ -1346,6 +1391,9 @@ class TaskWorker(QThread):
                 self.db.increment_smtp_sent(current_smtp['email'])
                 self.db.add_send_log(recipient['email'], current_smtp['email'], 'sent')
 
+                if sent % 10 == 0:
+                    _send_blast_report(sent, failed)
+
                 # Advance inputs and remove recipient from front of queue
                 recipients_queue.pop(0)
                 tpl_idx += 1; subj_idx += 1; sndr_idx += 1
@@ -1411,6 +1459,9 @@ class TaskWorker(QThread):
                     while self._paused and self._running:
                         time.sleep(0.1)
                     time.sleep(0.1)
+
+        if sent > 0 or failed > 0:
+            _send_blast_report(sent, failed, wait=True)
 
         self.log_message.emit(
             f"[Task {self.task_id}] 🎉 Done — Sent: {sent}  Failed: {failed}"
