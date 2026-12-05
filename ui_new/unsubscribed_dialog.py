@@ -507,10 +507,12 @@ class UnsubscribedDialog(QDialog):
             def _cloud_del_worker():
                 try:
                     import requests
+                    from backend.license_validator import get_licensing_server_url
+                    _srv = get_licensing_server_url(self.db)
                     for k in target_keys:
                         try:
                             requests.post(
-                                "https://promailer-licensing.diracai.com/api/unsubscribed/delete",
+                                f"{_srv}/api/unsubscribed/delete",
                                 json={"lic": k, "email": clean_email},
                                 timeout=5,
                             )
@@ -541,10 +543,12 @@ class UnsubscribedDialog(QDialog):
             def _cloud_clear_worker():
                 try:
                     import requests
+                    from backend.license_validator import get_licensing_server_url
+                    _srv = get_licensing_server_url(self.db)
                     for k in target_keys:
                         try:
                             requests.post(
-                                "https://promailer-licensing.diracai.com/api/unsubscribed/clear",
+                                f"{_srv}/api/unsubscribed/clear",
                                 json={"lic": k},
                                 timeout=5,
                             )

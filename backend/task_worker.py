@@ -592,14 +592,11 @@ class TaskWorker(QThread):
         blast_run_id = f"task_{self.task_id}_{uuid.uuid4().hex[:8]}"
         track_lic_key = ""
         track_customer = ""
-        track_server = "https://promailer-licensing.diracai.com"
+        from backend.license_validator import get_licensing_server_url, verify_token
+        track_server = get_licensing_server_url(self.db)
         try:
-            _srv = self.db.get_setting("license_server_used", default="")
-            if _srv:
-                track_server = _srv.strip().rstrip("/")
             _tok = self.db.get_setting("license_token", default="")
             if _tok:
-                from backend.license_validator import verify_token
                 _tp = verify_token(_tok)
                 track_lic_key = (_tp.get("license_key") or "").strip()
                 track_customer = (_tp.get("customer_name") or "").strip()
@@ -1148,7 +1145,7 @@ class TaskWorker(QThread):
                 encoded_rcpt = urllib.parse.quote(recipient['email'])
                 unsub_href = (
                     recipient_tags.get("#UNSUBSCRIBE#", "").strip()
-                    or f"https://promailer-licensing.diracai.com/unsubscribe?lic={encoded_lic}&email={encoded_rcpt}"
+                    or f"{track_server}/unsubscribe?lic={encoded_lic}&email={encoded_rcpt}"
                 )
                 unsub_html_footer = (
                     f'<br><div style="font-size: 11px; color: #888888; text-align: center; '

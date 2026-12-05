@@ -130,7 +130,9 @@ class HVESender:
         encoded_to = urllib.parse.quote(to_email) if to_email else ""
         encoded_lic = urllib.parse.quote(active_lic)
         if to_email:
-            unsub_parts.append(f"<https://promailer-licensing.diracai.com/unsubscribe?lic={encoded_lic}&email={encoded_to}>")
+            from backend.license_validator import get_licensing_server_url
+            _srv = get_licensing_server_url()
+            unsub_parts.append(f"<{_srv}/unsubscribe?lic={encoded_lic}&email={encoded_to}>")
         
         target_unsub_email = unsubscribe_email or sender_email or "unsubscribe@diracai.com"
         if target_unsub_email and to_email:
