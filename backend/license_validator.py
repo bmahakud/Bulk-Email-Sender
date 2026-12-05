@@ -15,7 +15,49 @@ from backend.database import Database
 LICENSE_HMAC_SECRET = b"ProMailerSecureActivationSecretKey2026!#"
 
 # Default activation server URL (User can host this custom web admin panel)
-DEFAULT_SERVER_URL = "https://promailer-licensing.diracai.com"
+DEFAULT_SERVER_URL = "https://licensing.advancemailer.cloud"
+
+
+def get_licensing_server_url(db=None) -> str:
+    """Resolve licensing/unsubscribe server URL dynamically without hardcoding.
+
+    Priority:
+      1. server_config.json next to executable / CWD / project root
+      2. PROMAILER_SERVER_URL environment variable
+      3. 'license_server_used' stored in local SQLite settings
+      4. DEFAULT_SERVER_URL
+    """
+    candidate_dirs = []
+    if getattr(sys, "frozen", False):
+        candidate_dirs.append(os.path.dirname(sys.executable))
+    candidate_dirs.append(os.getcwd())
+    candidate_dirs.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+    for d in candidate_dirs:
+        cfg_path = os.path.join(d, "server_config.json")
+        if os.path.isfile(cfg_path):
+            try:
+                with open(cfg_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                url = (data.get("server_url") or "").strip().rstrip("/")
+                if url:
+                    return url
+            except Exception:
+                pass
+
+    env_url = (os.environ.get("PROMAILER_SERVER_URL") or "").strip().rstrip("/")
+    if env_url:
+        return env_url
+
+    try:
+        target_db = db if db is not None else Database()
+        saved_url = (target_db.get_setting("license_server_used", default="") or "").strip().rstrip("/")
+        if saved_url:
+            return saved_url
+    except Exception:
+        pass
+
+    return DEFAULT_SERVER_URL
 
 def get_machine_id() -> str:
     """Generates a unique hardware-based fingerprint for Windows/Linux machine."""
@@ -111,12 +153,13 @@ def check_license_status() -> tuple[str, str]:
     db.set_setting("license_last_run", current_time.isoformat())
     return "valid", f"License active until {expiry_date.strftime('%Y-%m-%d')}."
 
-def activate_license_online(license_key: str, server_url: str = DEFAULT_SERVER_URL) -> tuple[bool, str]:
+def activate_license_online(license_key: str, server_url: str = "") -> tuple[bool, str]:
     """
     Sends activation request to the web admin portal server.
     If success, saves returned license token to settings DB.
     """
     try:
+        server_url = (server_url or get_licensing_server_url()).strip().rstrip("/")
         machine_id = get_machine_id()
         response = requests.post(
             f"{server_url.rstrip('/')}/api/activate",

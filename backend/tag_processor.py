@@ -243,7 +243,9 @@ class TagProcessor:
             if custom_unsub:
                 unsub_link = custom_unsub.replace("#EMAIL#", encoded_email).replace("#USER#", user)
             elif email:
-                unsub_link = f"https://promailer-licensing.diracai.com/unsubscribe?lic={encoded_lic}&email={encoded_email}"
+                from backend.license_validator import get_licensing_server_url
+                _srv = get_licensing_server_url()
+                unsub_link = f"{_srv}/unsubscribe?lic={encoded_lic}&email={encoded_email}"
             else:
                 target_sender = sender_email if sender_email else "optout@domain.com"
                 unsub_link = f"mailto:{target_sender}?subject=Unsubscribe%20Request&body=Please%20unsubscribe%20my%20email:%20{email}"

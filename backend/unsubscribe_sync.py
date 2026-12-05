@@ -314,7 +314,9 @@ def sync_all_unsubscribes(
             # 1. Fetch Cloud Server Unsubscribed Contacts (#UNSUBSCRIBE# & HTTPS One-Click)
             for p in candidate_params:
                 try:
-                    resp = sess.get(CLOUD_UNSUB_LIST_URL, params=p, timeout=request_timeout)
+                    from backend.license_validator import get_licensing_server_url
+                    _cloud_list_url = f"{get_licensing_server_url(db)}/api/unsubscribed"
+                    resp = sess.get(_cloud_list_url, params=p, timeout=request_timeout)
                     if resp.status_code == 200:
                         server_reachable = True
                         for item in resp.json().get("emails", []):
@@ -395,8 +397,10 @@ def sync_all_unsubscribes(
                             # Also push to Cloud Server so all machines / admin panel stay synchronized
                             if unsub_em not in all_server_records:
                                 try:
+                                    from backend.license_validator import get_licensing_server_url
+                                    _cloud_push_url = f"{get_licensing_server_url(db)}/unsubscribe"
                                     push_resp = sess.get(
-                                        CLOUD_UNSUB_PUSH_URL,
+                                        _cloud_push_url,
                                         params={"lic": active_lic, "email": unsub_em},
                                         timeout=request_timeout,
                                     )
