@@ -8,12 +8,24 @@ import json
 import base64
 import uuid
 from datetime import datetime, timedelta
-from flask import Flask, request, jsonify, render_template_string, Response
+from flask import Flask, request, jsonify, render_template_string, Response, session, redirect, url_for
 
 app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "licensing_server.db")
 LICENSE_HMAC_SECRET = b"ProMailerSecureActivationSecretKey2026!#"
+
+# Deterministic fallback secret key so multi-worker WSGI processes share session cookies seamlessly
+app.secret_key = (
+    os.environ.get("PROMAILER_SECRET_KEY")
+    or hashlib.sha256(LICENSE_HMAC_SECRET + b":admin-session-v1").hexdigest()
+)
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.permanent_session_lifetime = timedelta(hours=12)
+
+ADMIN_USERNAME = os.environ.get("PROMAILER_ADMIN_USER", "admin!@#45")
+ADMIN_PASSWORD = os.environ.get("PROMAILER_ADMIN_PASS", "admin@1234")
 
 def init_db():
     conn = sqlite3.connect(DB_PATH)
@@ -356,8 +368,9 @@ HTML_TEMPLATE = """
                 <h1>✉ ProMailer Pro</h1>
                 <div style="color: #7289da; font-size: 14px; margin-top: 5px;">Licensing System Control Panel</div>
             </div>
-            <div>
+            <div style="display: flex; align-items: center; gap: 10px;">
                 <span class="status-badge status-active">● Active Operations</span>
+                <a href="/admin/logout" class="btn-sm" style="background-color: #2c2f3f; border: 1px solid var(--border-color);">Logout</a>
             </div>
         </header>
 
@@ -1053,6 +1066,234 @@ def _paginate(items: list, page: int, per_page: int):
         "end": end_idx,
     }
     return items[start_idx:end_idx], meta
+
+
+LOGIN_TEMPLATE = """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ProMailer Pro | Admin Login</title>
+    <style>
+        :root {
+            --bg-color: #12131a;
+            --card-color: #1a1b27;
+            --border-color: #252637;
+            --text-color: #e8eaf0;
+            --primary: #5865f2;
+            --primary-hover: #4752c4;
+            --danger: #ed4245;
+        }
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+        .login-card {
+            width: 100%;
+            max-width: 420px;
+            background-color: var(--card-color);
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+            padding: 32px 28px;
+            box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+        }
+        h1 {
+            margin: 0;
+            color: var(--primary);
+            font-size: 24px;
+            font-weight: 700;
+            text-align: center;
+        }
+        .subtitle {
+            color: #7289da;
+            font-size: 13px;
+            text-align: center;
+            margin-top: 6px;
+            margin-bottom: 24px;
+        }
+        .error-box {
+            background-color: rgba(237, 66, 69, 0.16);
+            border: 1px solid rgba(237, 66, 69, 0.45);
+            color: #ff7b7d;
+            padding: 10px 12px;
+            border-radius: 6px;
+            font-size: 13px;
+            margin-bottom: 16px;
+            text-align: center;
+        }
+        .form-group {
+            margin-bottom: 16px;
+        }
+        label {
+            display: block;
+            margin-bottom: 7px;
+            font-weight: 600;
+            font-size: 13px;
+        }
+        input {
+            width: 100%;
+            padding: 11px 12px;
+            background-color: var(--bg-color);
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            color: white;
+            box-sizing: border-box;
+            font-size: 14px;
+        }
+        input:focus {
+            outline: none;
+            border-color: var(--primary);
+        }
+        .pwd-wrap {
+            position: relative;
+        }
+        .pwd-wrap input {
+            padding-right: 42px;
+        }
+        .pwd-toggle {
+            position: absolute;
+            right: 10px;
+            top: 50%;
+            transform: translateY(-50%);
+            width: auto;
+            margin: 0;
+            padding: 4px;
+            background: transparent;
+            border: none;
+            color: #8e92a4;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .pwd-toggle:hover {
+            background: transparent;
+            color: #ffffff;
+        }
+        button.btn-submit {
+            width: 100%;
+            background-color: var(--primary);
+            color: white;
+            border: none;
+            padding: 12px;
+            border-radius: 6px;
+            font-weight: 600;
+            cursor: pointer;
+            font-size: 14px;
+            margin-top: 6px;
+        }
+        button.btn-submit:hover {
+            background-color: var(--primary-hover);
+        }
+    </style>
+</head>
+<body>
+    <div class="login-card">
+        <h1>✉ ProMailer Pro</h1>
+        <div class="subtitle">Admin Control Panel Sign In</div>
+        {% if error %}
+        <div class="error-box">{{ error }}</div>
+        {% endif %}
+        <form method="POST" action="/admin/login">
+            <input type="hidden" name="next" value="{{ next_url }}">
+            <div class="form-group">
+                <label for="username">Username</label>
+                <input type="text" id="username" name="username" required autofocus autocomplete="username" placeholder="Enter admin username">
+            </div>
+            <div class="form-group">
+                <label for="password">Password</label>
+                <div class="pwd-wrap">
+                    <input type="password" id="password" name="password" required autocomplete="current-password" placeholder="Enter admin password">
+                    <button type="button" class="pwd-toggle" id="togglePwdBtn" aria-label="Show password" title="Show password">
+                        <svg id="eyeOpenIcon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                            <circle cx="12" cy="12" r="3"></circle>
+                        </svg>
+                        <svg id="eyeClosedIcon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display: none;">
+                            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+                            <line x1="1" y1="1" x2="23" y2="23"></line>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+            <button type="submit" class="btn-submit">Sign In</button>
+        </form>
+    </div>
+    <script>
+        (function () {
+            var btn = document.getElementById('togglePwdBtn');
+            var inp = document.getElementById('password');
+            var eyeOpen = document.getElementById('eyeOpenIcon');
+            var eyeClosed = document.getElementById('eyeClosedIcon');
+            if (!btn || !inp) return;
+            btn.addEventListener('click', function () {
+                var show = inp.type === 'password';
+                inp.type = show ? 'text' : 'password';
+                eyeOpen.style.display = show ? 'none' : 'block';
+                eyeClosed.style.display = show ? 'block' : 'none';
+                btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+                btn.title = show ? 'Hide password' : 'Show password';
+            });
+        })();
+    </script>
+</body>
+</html>
+"""
+
+
+def _safe_admin_next(candidate: str) -> str:
+    target = (candidate or "").strip()
+    if target.startswith("/admin") and not target.startswith("//"):
+        return target
+    return "/admin"
+
+
+@app.before_request
+def _protect_admin_routes():
+    path = request.path or ""
+    if path == "/admin" or path.startswith("/admin/"):
+        if path in ("/admin/login", "/admin/logout"):
+            return None
+        if not session.get("admin_logged_in"):
+            next_target = request.full_path.rstrip("?") if request.query_string else path
+            return redirect(url_for("admin_login", next=_safe_admin_next(next_target)))
+
+
+@app.route('/admin/login', methods=['GET', 'POST'])
+def admin_login():
+    next_url = _safe_admin_next(request.values.get('next', '/admin'))
+    if session.get("admin_logged_in") and request.method == "GET":
+        return redirect(next_url)
+
+    error = ""
+    if request.method == "POST":
+        username = request.form.get('username') or ""
+        password = request.form.get('password') or ""
+        user_ok = hmac.compare_digest(username.encode("utf-8"), ADMIN_USERNAME.encode("utf-8"))
+        pass_ok = hmac.compare_digest(password.encode("utf-8"), ADMIN_PASSWORD.encode("utf-8"))
+        if user_ok and pass_ok:
+            session.permanent = True
+            session["admin_logged_in"] = True
+            return redirect(next_url)
+        error = "Invalid username or password."
+        return render_template_string(LOGIN_TEMPLATE, error=error, next_url=next_url), 401
+
+    return render_template_string(LOGIN_TEMPLATE, error=error, next_url=next_url)
+
+
+@app.route('/admin/logout', methods=['GET', 'POST'])
+def admin_logout():
+    session.pop("admin_logged_in", None)
+    return redirect(url_for("admin_login"))
 
 
 # ADMIN DASHBOARD ROUTES
