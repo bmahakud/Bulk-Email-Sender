@@ -1126,46 +1126,6 @@ class TaskWorker(QThread):
 
                 final_email_body = data_uri_regex.sub(_replace_data_uri_with_cid, final_email_body)
 
-            # Retrieve active license key for unsubscribe link (default to Pooja if unactivated)
-            lic_key = ""
-            try:
-                token = self.db.get_setting("license_token", default="")
-                if token:
-                    from backend.license_validator import verify_token
-                    payload = verify_token(token)
-                    lic_key = (payload.get("customer_name") or payload.get("license_key") or "").strip()
-            except Exception:
-                pass
-            lic_key = (lic_key or "Pooja").strip()
-
-            # Automatically ensure a visible Unsubscribe footer is present in the email body if not already included
-            if "unsubscribe" not in final_email_body.lower():
-                import urllib.parse
-                encoded_lic = urllib.parse.quote(lic_key)
-                encoded_rcpt = urllib.parse.quote(recipient['email'])
-                unsub_href = (
-                    recipient_tags.get("#UNSUBSCRIBE#", "").strip()
-                    or f"{track_server}/unsubscribe?lic={encoded_lic}&email={encoded_rcpt}"
-                )
-                unsub_html_footer = (
-                    f'<br><div style="font-size: 11px; color: #888888; text-align: center; '
-                    f'padding-top: 14px; margin-top: 20px; border-top: 1px solid #eeeeee;">'
-                    f'This email settings are set to receive "News and Updates." Please '
-                    f'<a href="{unsub_href}" style="color: #666666; text-decoration: underline;">unsubscribe here</a> to stop receiving emails.'
-                    f'</div>'
-                )
-                if "</body>" in final_email_body.lower():
-                    import re as _re
-                    final_email_body = _re.sub(
-                        r"</body>",
-                        lambda _m: f"{unsub_html_footer}</body>",
-                        final_email_body,
-                        count=1,
-                        flags=_re.IGNORECASE,
-                    )
-                else:
-                    final_email_body += unsub_html_footer
-
             # ── 4. BASE64 BODY ENCRYPTION & FINGERPRINTING (ALL MODES) ──
             # Inject invisible polymorphic salt so every recipient receives a 100% unique Base64 body string
             body_salt = f"<!-- b64-uid: {recipient['email']}-{uuid.uuid4().hex[:12]}-{random.randint(1000, 9999)} -->"
